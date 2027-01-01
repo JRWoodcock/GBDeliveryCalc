@@ -35,6 +35,8 @@ On the **New estimate** tab:
 4. Check the **installation time** and the **fuel price** (filled in automatically if fuel prices are set up; type a price to override it).
 5. Add any **other costs**, such as parking or a disposal fee.
 
+**More than one stop on the trip?** Click **Add stop** under the job address and enter the next address and its installation time. Stops are driven in the order listed; use **Move up** and **Move down** to change it. Click **Look up trip** to fill in the total miles and drive time through every stop, or type the totals yourself. A round trip returns to the start after the last stop; a one-way trip ends there. A trip can have up to 10 stops, and the cost estimate covers the whole trip.
+
 The **Cost estimate** panel shows each cost and the **Total estimated cost**. If something is missing, it lists what's needed.
 
 * **Copy cost estimate** copies a plain-text summary to paste into an email or quote.

@@ -61,6 +61,21 @@ internal sealed class FakeRouting(Func<RouteLookupResult>? result = null) : IRou
         var r = result();
         return Task.FromResult(tripType == TripType.OneWay ? r with { Return = null } : r); // like Google: one way has no return leg
     }
+
+    public List<(string Origin, IReadOnlyList<string> Stops, TripType Trip)> MultiStopRequests { get; } = [];
+
+    /// <summary>10.1 mi / 11 min to stop 1, 20.1 mi / 21 min to stop 2, and so on; 50 mi / 55 min back.</summary>
+    public Task<MultiStopRouteResult> GetMultiStopRouteAsync(string origin, IReadOnlyList<string> stops, TripType tripType, CancellationToken ct = default)
+    {
+        MultiStopRequests.Add((origin, stops, tripType));
+        if (result is null) throw new ProviderUnavailableException("Route lookup: could not reach Google. Check the internet connection.");
+        return Task.FromResult(new MultiStopRouteResult
+        {
+            StopLegs = stops.Select((_, i) => new RouteLeg((i + 1) * 10m + 0.1m, (i + 1) * 10 + 1)).ToList(),
+            Return = tripType == TripType.RoundTrip ? new RouteLeg(50m, 55) : null,
+            ProviderName = "Google Routes API",
+        });
+    }
 }
 
 internal sealed class FakePlaces : IPlaceSearchProvider

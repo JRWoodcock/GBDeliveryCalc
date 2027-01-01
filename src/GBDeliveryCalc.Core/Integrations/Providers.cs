@@ -46,6 +46,19 @@ public sealed record RouteLookupResult
     public bool PermitsRetention { get; init; }
 }
 
+/// <summary>Driving legs of a trip with several stops.</summary>
+public sealed record MultiStopRouteResult
+{
+    /// <summary>The leg to each stop, in driving order.</summary>
+    public IReadOnlyList<RouteLeg> StopLegs { get; init; } = [];
+
+    /// <summary>From the last stop back to the origin. Null for one-way trips.</summary>
+    public RouteLeg? Return { get; init; }
+
+    public string ProviderName { get; init; } = "";
+    public bool PermitsRetention { get; init; }
+}
+
 /// <summary>Address matches from an address search.</summary>
 public sealed record PlaceSearchResult
 {
@@ -61,6 +74,9 @@ public interface IRoutingProvider
 
     /// <summary>For round trips, implementations request both directions when the provider supports it.</summary>
     Task<RouteLookupResult> GetRouteAsync(string origin, string destination, TripType tripType, CancellationToken ct = default);
+
+    /// <summary>Drives to each stop in the order given, then back to the origin for round trips.</summary>
+    Task<MultiStopRouteResult> GetMultiStopRouteAsync(string origin, IReadOnlyList<string> stops, TripType tripType, CancellationToken ct = default);
 }
 
 /// <summary>Current statewide average fuel price for a fuel type.</summary>
@@ -87,6 +103,8 @@ public sealed class NotConfiguredRouting(string reason) : IRoutingProvider
 {
     public ProviderInfo Info { get; } = new("Route lookup", ProviderStatus.NotConfigured, reason, false);
     public Task<RouteLookupResult> GetRouteAsync(string origin, string destination, TripType tripType, CancellationToken ct = default) =>
+        throw new ProviderUnavailableException(reason);
+    public Task<MultiStopRouteResult> GetMultiStopRouteAsync(string origin, IReadOnlyList<string> stops, TripType tripType, CancellationToken ct = default) =>
         throw new ProviderUnavailableException(reason);
 }
 

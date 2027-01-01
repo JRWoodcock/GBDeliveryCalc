@@ -5,11 +5,12 @@ using GBDeliveryCalc.Core.Model;
 
 namespace GBDeliveryCalc.Services.Google;
 
-/// <summary>Driving miles and time with the Routes API (computeRoutes). Round trips make a second call for the return leg.</summary>
+/// <summary>Driving miles and time with the Routes API (computeRoutes). Round trips make a second call for the return leg; multi-stop trips are one call.</summary>
 public sealed class GoogleRouting(GoogleApiClient client) : IRoutingProvider
 {
     public const string Url = "https://routes.googleapis.com/directions/v2:computeRoutes";
     public const string FieldMask = "routes.distanceMeters,routes.duration";
+    public const string MultiStopFieldMask = "routes.legs.distanceMeters,routes.legs.duration";
     public const string ProviderName = "Google Routes API";
     private const decimal MetersPerMile = 1609.344m;
 
@@ -33,6 +34,56 @@ public sealed class GoogleRouting(GoogleApiClient client) : IRoutingProvider
         }
 
         return new RouteLookupResult { Outbound = outbound, Return = back, ProviderName = ProviderName, PermitsRetention = false };
+    }
+
+    public async Task<MultiStopRouteResult> GetMultiStopRouteAsync(string origin, IReadOnlyList<string> stops, TripType tripType, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(stops);
+        if (string.IsNullOrWhiteSpace(origin) || stops.Count == 0 || stops.Any(string.IsNullOrWhiteSpace))
+            throw new ProviderUnavailableException("Route lookup: enter a starting address and an address for every stop.");
+        if (stops.Count > EstimateInput.MaxStops)
+            throw new ProviderUnavailableException($"Route lookup: a trip can have at most {EstimateInput.MaxStops} stops.");
+
+        // A round trip ends back at the origin, so every job stop is an intermediate stop.
+        var roundTrip = tripType == TripType.RoundTrip;
+        var body = new
+        {
+            origin = new { address = origin.Trim() },
+            destination = new { address = (roundTrip ? origin : stops[^1]).Trim() },
+            intermediates = stops.Take(roundTrip ? stops.Count : stops.Count - 1).Select(s => new { address = s.Trim() }).ToArray(),
+            travelMode = "DRIVE",
+            routingPreference = "TRAFFIC_UNAWARE",
+        };
+        using var doc = await client.PostAsync(Url, MultiStopFieldMask, body, "Route lookup", ct).ConfigureAwait(false);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new ProviderUnavailableException("Route lookup: Google sent a response the app could not read.");
+        if (!root.TryGetProperty("routes", out var routes) || routes.ValueKind != JsonValueKind.Array || routes.GetArrayLength() == 0)
+            throw new ProviderUnavailableException("Route lookup: Google found no driving route through these stops. Check every address.");
+
+        var expected = stops.Count + (roundTrip ? 1 : 0);
+        if (routes[0].ValueKind != JsonValueKind.Object || !routes[0].TryGetProperty("legs", out var legsJson) ||
+            legsJson.ValueKind != JsonValueKind.Array || legsJson.GetArrayLength() != expected)
+            throw new ProviderUnavailableException("Route lookup: Google's route did not cover every stop.");
+
+        var legs = legsJson.EnumerateArray().Select(ReadStopLeg).ToList();
+        return new MultiStopRouteResult
+        {
+            StopLegs = legs.Take(stops.Count).ToList(),
+            Return = roundTrip ? legs[^1] : null,
+            ProviderName = ProviderName,
+            PermitsRetention = false,
+        };
+    }
+
+    /// <summary>Google leaves distanceMeters out when it is zero (two stops at the same address), so only the duration is required.</summary>
+    private static RouteLeg ReadStopLeg(JsonElement leg)
+    {
+        var seconds = leg.ValueKind == JsonValueKind.Object && leg.TryGetProperty("duration", out var t) && t.ValueKind == JsonValueKind.String
+            ? ParseSeconds(t.GetString()) : null;
+        if (seconds is null) throw new ProviderUnavailableException("Route lookup: part of Google's route had no duration.");
+        var meters = leg.TryGetProperty("distanceMeters", out var d) && d.ValueKind == JsonValueKind.Number ? d.GetDecimal() : 0m;
+        return new RouteLeg(MetersToMiles(meters), SecondsToMinutes(seconds.Value));
     }
 
     private async Task<RouteLeg?> LegAsync(string from, string to, CancellationToken ct)

@@ -112,9 +112,10 @@ public sealed partial class HistoryViewModel(EstimatorServices services, IClipbo
                 $"loaded labor cost {Fmt.Money(input.Team?.LoadedLaborCostPerHour)}/hr. " +
                 $"Vehicle: {input.Vehicle?.Name ?? "none"}{(input.VehicleOverridden ? " (overridden for this estimate)" : "")}" +
                 (input.Vehicle is { } v ? $", {v.FuelType.Label()}, {Fmt.Number(v.EstimatedMpg ?? 0)} MPG, {Fmt.Money(v.OperatingCostPerMileExcludingFuel)}/mi operating." : ".");
-            RouteText = $"{input.OriginAddress} → {(string.IsNullOrWhiteSpace(input.DestinationAddress) ? input.DestinationQuery : input.DestinationAddress)}; " +
-                        $"{input.TripType.Label()}, {Fmt.Miles(res.TotalMiles)}, {Fmt.Duration(res.TotalDriveMinutes)} driving, {Fmt.Duration(res.InstallMinutes)} installation. " +
-                        (input.Route?.ProvenanceLabel ?? "") + (input.RoundLaborHoursUp ? " Labor hours rounded up to whole hours." : "");
+            RouteText = $"{input.OriginAddress} → {string.Join(" → ", input.Stops.Select(x => x.Address))}; " +
+                        $"{input.TripLabel}, {Fmt.Miles(res.TotalMiles)}, {Fmt.Duration(res.TotalDriveMinutes)} driving, {Fmt.Duration(res.InstallMinutes)} installation. " +
+                        (input.Route?.ProvenanceLabel ?? "") + (input.RoundLaborHoursUp ? " Labor hours rounded up to whole hours." : "") +
+                        string.Concat((input.Route?.DescribeLegs() ?? []).Select(l => Environment.NewLine + l));
             FuelText = input.Fuel?.Describe() ?? "No fuel price recorded.";
 
             var a = await services.Estimates.GetActualsAsync(s.Id).ConfigureAwait(true);

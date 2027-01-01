@@ -1,3 +1,6 @@
+using System.Text.Json.Serialization;
+using GBDeliveryCalc.Core.Calculation;
+
 namespace GBDeliveryCalc.Core.Model;
 
 /// <summary>One driving leg.</summary>
@@ -21,13 +24,23 @@ public sealed record RouteKey
     public string Destination { get; init; } = "";
     public TripType TripType { get; init; }
 
+    /// <summary>
+    /// Stops after <see cref="Destination"/>, in driving order, each normalized and preceded by a line feed.
+    /// Empty for a single-stop trip. A string rather than a list so that keys compare by value.
+    /// </summary>
+    public string LaterStops { get; init; } = "";
+
     public RouteKey() { }
-    public RouteKey(string origin, string destination, TripType tripType)
+    public RouteKey(string origin, string destination, TripType tripType, IEnumerable<string>? laterStops = null)
     {
         Origin = Normalize(origin);
         Destination = Normalize(destination);
         TripType = tripType;
+        LaterStops = string.Concat((laterStops ?? []).Select(s => "\n" + Normalize(s)));
     }
+
+    /// <summary>Number of job stops (1 for a single destination).</summary>
+    [JsonIgnore] public int StopCount => 1 + LaterStops.Count(c => c == '\n');
 
     private static string Normalize(string? s) =>
         string.Join(' ', (s ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
@@ -46,6 +59,15 @@ public sealed record RouteFigures
 
     public RouteLeg? Outbound { get; init; }
     public RouteLeg? Return { get; init; }
+
+    /// <summary>Number of job stops the figures cover. Estimates saved before multi-stop trips have 1.</summary>
+    public int StopCount { get; init; } = 1;
+
+    /// <summary>
+    /// For a looked-up multi-stop trip: the leg to each stop, in driving order (the way back is <see cref="Return"/>,
+    /// and <see cref="Outbound"/> is their sum). Empty for single-stop trips and hand-typed figures.
+    /// </summary>
+    public IReadOnlyList<RouteLeg> StopLegs { get; init; } = [];
 
     public decimal TotalMiles { get; init; }
     public int TotalDriveMinutes { get; init; }
@@ -119,6 +141,17 @@ public sealed record RouteFigures
         };
     }
 
+    /// <summary>One line per looked-up leg of a multi-stop trip, e.g. "Stop 1 → stop 2: 12.3 mi, 0 h 20 min".</summary>
+    public IReadOnlyList<string> DescribeLegs()
+    {
+        if (StopLegs.Count == 0) return [];
+        var lines = StopLegs.Select((leg, i) => Line(i == 0 ? "Start" : $"Stop {i}", $"stop {i + 1}", leg)).ToList();
+        if (Return is { } back) lines.Add(Line($"Stop {StopLegs.Count}", "start", back));
+        return lines;
+
+        static string Line(string from, string to, RouteLeg leg) => $"{from} → {to}: {Fmt.Miles(leg.Miles)}, {Fmt.Duration(leg.DriveMinutes)}";
+    }
+
     /// <summary>Human-readable provenance, shown next to the figures and stored with the estimate.</summary>
     public string ProvenanceLabel
     {
@@ -142,7 +175,7 @@ public enum RouteValidity
 {
     Missing,
     Current,
-    /// <summary>Origin, destination or trip type changed since the figures were produced.</summary>
+    /// <summary>Origin, destination, stops or trip type changed since the figures were produced.</summary>
     Stale,
 }
 
@@ -152,6 +185,7 @@ public static class RouteValidation
     /// <summary>
     /// Looked-up figures become stale if origin, destination or trip type changes, until refreshed or confirmed.
     /// Manual trip totals become stale if the trip type changes (the total no longer matches the direction).
+    /// Manual figures also become stale if the number of stops changes.
     /// Manual per-leg figures are recomputed by the caller and stay current.
     /// </summary>
     public static RouteValidity Evaluate(RouteFigures? figures, RouteKey current)
@@ -159,6 +193,7 @@ public static class RouteValidation
         if (figures is null) return RouteValidity.Missing;
         if (figures.Source == RouteFigureSource.Lookup || figures.CopiedFromLookupProvider is not null)
             return figures.Key == current ? RouteValidity.Current : RouteValidity.Stale;
+        if (figures.StopCount != current.StopCount) return RouteValidity.Stale;
         if (figures.ManualBasis == ManualEntryBasis.TripTotal && figures.TripType != current.TripType)
             return RouteValidity.Stale;
         return RouteValidity.Current;
@@ -168,6 +203,7 @@ public static class RouteValidation
     public static RouteFigures ConfirmFor(RouteFigures figures, RouteKey current) => figures with
     {
         Key = current,
+        StopCount = current.StopCount,
         TripType = current.TripType,
         ConfirmedAfterRouteChange = true,
     };

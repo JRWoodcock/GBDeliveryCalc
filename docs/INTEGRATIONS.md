@@ -23,6 +23,7 @@
 
 * **Key handling:** the key goes only in the `X-Goog-Api-Key` header. It is never in a URL, error message or log. Google's own error text is scrubbed of it before it is shown. The key is stored DPAPI-encrypted per Windows user in `google-key.bin` next to (not inside) `estimator.db`, so backups never contain it.
 * **Round trips** make two calls: origin→destination and destination→origin. If the return call fails or finds no route, the app doubles the outbound leg and labels the figures that way.
+* **Multi-stop trips** make one `computeRoutes` call with the stops as `intermediates`, in the order listed, and the field mask `routes.legs.distanceMeters,routes.legs.duration`. A round trip's destination is the origin. An answer that doesn't have a leg for every stop is refused. Google bills requests with more than 10 intermediate stops at a higher rate, so a trip is limited to 10 stops.
 * **Errors:** non-2xx responses, network failures, the 15-second timeout, unreadable JSON and "no route" all become a friendly `ProviderUnavailableException` (for example *Google refused the API key (403)…*). The lookup message shows it, and the manual fields stay usable.
 * **Traffic-unaware routing** gives typical driving times, not today's traffic. It is cheaper and stable for quoting.
 * **Attribution:** address results show *Powered by Google*.

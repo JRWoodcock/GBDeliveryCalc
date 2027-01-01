@@ -65,7 +65,7 @@
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
-              <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <TextBlock Text="Start from" Style="{StaticResource FieldLabel}" />
             <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding OriginAddress, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Origin address"
@@ -96,15 +96,78 @@
                        Visibility="{Binding ShowPoweredByGoogle, Converter={StaticResource BoolToVis}}" />
             </StackPanel>
 
-            <TextBlock Grid.Row="3" Text="Job address" Style="{StaticResource FieldLabel}" />
+            <TextBlock Grid.Row="3" Text="{Binding JobAddressLabel}" Style="{StaticResource FieldLabel}" />
             <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding DestinationAddress, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Confirmed job address"
                      ToolTip="Editable. Confirm match copies the chosen address here and looks up the route." />
             <Button Grid.Row="3" Grid.Column="2" Content="Confirm match" Command="{Binding ConfirmCandidateCommand}" HorizontalAlignment="Left"
                     ToolTip="Copies the selected address into Job address and fills in miles and drive time." />
             <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding LookupMessage}" Style="{StaticResource Hint}" />
 
-            <TextBlock Grid.Row="5" Text="Trip" Style="{StaticResource FieldLabel}" />
-            <StackPanel Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,6,0,0">
+            <StackPanel Grid.Row="5" Grid.ColumnSpan="3">
+              <ItemsControl ItemsSource="{Binding ExtraStops}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border BorderBrush="{DynamicResource BorderBrushMuted}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,4,0,0">
+                      <StackPanel>
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="110" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Text="{Binding Title}" Style="{StaticResource FieldLabel}" />
+                          <TextBox Grid.Column="1" Text="{Binding Address, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding AddressName}"
+                                   ToolTip="Street address or place name" />
+                          <Button Grid.Column="2" Content="Look up" CommandParameter="{Binding}"
+                                  Command="{Binding DataContext.SearchStopCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                  IsEnabled="{Binding DataContext.CanLookUpAddress, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                        </Grid>
+                        <StackPanel Margin="110,0,0,0">
+                          <StackPanel Visibility="{Binding Candidates.Count, Converter={StaticResource NonEmptyToVis}}">
+                            <ListBox MaxHeight="120" Margin="0,2,8,2" ItemsSource="{Binding Candidates}" SelectedItem="{Binding SelectedCandidate}">
+                              <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                  <StackPanel>
+                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding FormattedAddress}" />
+                                  </StackPanel>
+                                </DataTemplate>
+                              </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock Text="Powered by Google" Style="{StaticResource Hint}"
+                                       Visibility="{Binding ShowPoweredByGoogle, Converter={StaticResource BoolToVis}}" />
+                            <Button Content="Confirm match" HorizontalAlignment="Left" CommandParameter="{Binding}"
+                                    Command="{Binding DataContext.ConfirmStopCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                          </StackPanel>
+                          <TextBlock Text="{Binding Message}" Style="{StaticResource Hint}" Visibility="{Binding Message, Converter={StaticResource NonEmptyToVis}}" />
+                          <WrapPanel>
+                            <TextBlock Text="Installation" Style="{StaticResource FieldLabel}" />
+                            <TextBox Width="50" Text="{Binding InstallHoursText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding HoursName}" />
+                            <TextBlock Text="h" Style="{StaticResource FieldLabel}" />
+                            <TextBox Width="50" Text="{Binding InstallMinutesText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding MinutesName}" />
+                            <TextBlock Text="min" Style="{StaticResource FieldLabel}" />
+                            <Button Content="Move up" CommandParameter="{Binding}"
+                                    Command="{Binding DataContext.MoveStopUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                            <Button Content="Move down" CommandParameter="{Binding}"
+                                    Command="{Binding DataContext.MoveStopDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                            <Button Content="Remove" CommandParameter="{Binding}"
+                                    Command="{Binding DataContext.RemoveStopCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                          </WrapPanel>
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <StackPanel Orientation="Horizontal" Margin="110,2,0,0">
+                <Button Content="Add stop" Command="{Binding AddStopCommand}" IsEnabled="{Binding CanAddStop}"
+                        ToolTip="Add another job stop to this trip. Stops are driven in the order listed." />
+                <Button Content="Look up trip" Command="{Binding RunRouteLookupCommand}"
+                        Visibility="{Binding ShowLookUpTrip, Converter={StaticResource BoolToVis}}"
+                        ToolTip="Looks up miles and drive time through every stop in the order listed." />
+              </StackPanel>
+            </StackPanel>
+
+            <TextBlock Grid.Row="6" Text="Trip" Style="{StaticResource FieldLabel}" />
+            <StackPanel Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,6,0,0">
               <RadioButton Content="Round trip" IsChecked="{Binding IsRoundTrip}" Margin="0,0,16,0" GroupName="trip" />
               <RadioButton Content="One way" IsChecked="{Binding IsRoundTrip, Converter={StaticResource InverseBool}}" GroupName="trip" />
             </StackPanel>
@@ -113,7 +176,9 @@
 
         <GroupBox Header="Miles and drive time">
           <StackPanel>
-            <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Enter totals for the whole trip, including the way back on a round trip." Style="{StaticResource Hint}"
+                       Visibility="{Binding IsMultiStop, Converter={StaticResource BoolToVis}}" />
+            <StackPanel Orientation="Horizontal" Visibility="{Binding IsSingleStop, Converter={StaticResource BoolToVis}}">
               <RadioButton Content="Enter per leg" IsChecked="{Binding ManualIsTripTotal, Converter={StaticResource InverseBool}}" Margin="0,0,16,0" GroupName="basis" />
               <RadioButton Content="Enter trip totals" IsChecked="{Binding ManualIsTripTotal}" GroupName="basis" />
             </StackPanel>
@@ -133,9 +198,11 @@
               <TextBlock Grid.Row="1" Grid.Column="4" Text="min" Style="{StaticResource FieldLabel}" />
             </Grid>
             <TextBlock Text="{Binding TripSummary}" FontWeight="SemiBold" Margin="0,6,0,0" />
+            <TextBlock Text="{Binding RouteLegsText}" Style="{StaticResource Hint}"
+                       Visibility="{Binding RouteLegsText, Converter={StaticResource NonEmptyToVis}}" />
             <TextBlock Text="{Binding RouteSourceText}" Style="{StaticResource Hint}" />
             <StackPanel Orientation="Horizontal" Visibility="{Binding RouteIsStale, Converter={StaticResource BoolToVis}}">
-              <TextBlock Text="Route details changed since these figures were looked up." Style="{StaticResource Warning}" VerticalAlignment="Center" />
+              <TextBlock Text="Route details changed since these figures were entered." Style="{StaticResource Warning}" VerticalAlignment="Center" />
               <Button Content="Re-run route lookup" Command="{Binding RunRouteLookupCommand}" Margin="8,4"
                       Visibility="{Binding ShowRerunRouteLookup, Converter={StaticResource BoolToVis}}" />
               <Button Content="Keep these figures" Command="{Binding ConfirmRouteFiguresCommand}" />
@@ -149,7 +216,7 @@
               <ColumnDefinition Width="190" /><ColumnDefinition Width="70" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="70" /><ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
-            <TextBlock Text="Installation time" Style="{StaticResource FieldLabel}" />
+            <TextBlock Text="{Binding InstallLabel}" Style="{StaticResource FieldLabel}" />
             <TextBox Grid.Column="1" Text="{Binding InstallHoursText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Installation hours" />
             <TextBlock Grid.Column="2" Text="h" Style="{StaticResource FieldLabel}" />
             <TextBox Grid.Column="3" Text="{Binding InstallMinutesText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Installation minutes" />
