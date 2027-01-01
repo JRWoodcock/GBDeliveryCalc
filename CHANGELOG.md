@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Multi-stop trips
+* **Add stop** puts up to 10 job stops on one trip, each with its own address and installation time. Stops are driven in the order listed and can be moved up, moved down or removed.
+* A round trip returns to the start after the last stop; a one-way trip ends there.
+* **Look up trip** gets the miles and drive time through every stop from Google and shows each leg. Totals can also be typed by hand.
+* The copied cost estimate and History list every stop, and History search finds any of them.
+
 ## 1.0.0 (2026-11-23)
 
 First release of **GB DeliveryCalc**, a Windows app that works out what a delivery and installation job will actually cost before you quote it.

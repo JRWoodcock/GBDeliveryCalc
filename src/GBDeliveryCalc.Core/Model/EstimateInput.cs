@@ -1,4 +1,13 @@
+using System.Text.Json.Serialization;
+
 namespace GBDeliveryCalc.Core.Model;
+
+/// <summary>A job stop after the first one on a multi-stop trip.</summary>
+public sealed record JobStop
+{
+    public string Address { get; init; } = "";
+    public int InstallMinutes { get; init; }
+}
 
 /// <summary>Everything the calculator needs. Saved verbatim (as a snapshot) with each estimate.</summary>
 public sealed record EstimateInput
@@ -25,7 +34,14 @@ public sealed record EstimateInput
     public TripType TripType { get; init; } = TripType.RoundTrip;
     public RouteFigures? Route { get; init; }
 
+    /// <summary>Installation time at the first (or only) stop.</summary>
     public int InstallMinutes { get; init; } = CompanySettings.FactoryDefaultInstallMinutes;
+
+    /// <summary>Most job stops on one trip. Google looks up a trip of this size in one basic-rate request.</summary>
+    public const int MaxStops = 10;
+
+    /// <summary>Stops after the job address, in driving order. Empty for a single-stop trip.</summary>
+    public IReadOnlyList<JobStop> AdditionalStops { get; init; } = [];
 
     /// <summary>Company setting at the time: travel and installation hours are each rounded up to whole hours.</summary>
     public bool RoundLaborHoursUp { get; init; }
@@ -39,5 +55,18 @@ public sealed record EstimateInput
 
     public string Notes { get; init; } = "";
 
-    public RouteKey CurrentRouteKey => new(OriginAddress, string.IsNullOrWhiteSpace(DestinationAddress) ? DestinationQuery : DestinationAddress, TripType);
+    /// <summary>The first (or only) stop: the confirmed address, or what staff typed.</summary>
+    [JsonIgnore] public string FirstStopAddress => string.IsNullOrWhiteSpace(DestinationAddress) ? DestinationQuery : DestinationAddress;
+
+    [JsonIgnore] public bool IsMultiStop => AdditionalStops.Count > 0;
+
+    /// <summary>Every job stop in driving order.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<JobStop> Stops =>
+        [new JobStop { Address = FirstStopAddress, InstallMinutes = InstallMinutes }, .. AdditionalStops];
+
+    /// <summary>"Round trip", or "Round trip, 3 stops".</summary>
+    [JsonIgnore] public string TripLabel => TripType.Label() + (IsMultiStop ? $", {Stops.Count} stops" : "");
+
+    public RouteKey CurrentRouteKey => new(OriginAddress, FirstStopAddress, TripType, AdditionalStops.Select(s => s.Address));
 }

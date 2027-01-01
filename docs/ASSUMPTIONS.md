@@ -25,6 +25,15 @@ These are the decisions made where the requirements left room for interpretation
 * **Trip-type changes recalculate.** Looked-up legs are kept, so switching Round trip ↔ One way re-enters them for the new trip type (per leg or trip totals) without a "keep figures" step. A lookup made one way has no return leg, so switching it to a round trip runs the lookup again (or doubles the outbound leg if Google isn't set up). Hand-typed trip totals are doubled (to round trip) or halved (to one way) and labelled, because the app can't know the other leg.
 * If the return leg can't be looked up, the outbound leg is doubled, and the screen and copied text say so.
 
+## Multi-stop trips
+* **Stops are driven in the order listed.** The app doesn't reorder them. The job address is stop 1; up to 9 more can follow (10 in total), which keeps a Google lookup within one basic-rate request.
+* A **round trip** goes from the start through every stop and back to the start. A **one-way** trip ends at the last stop.
+* **Installation time is per stop** (each new stop gets the company default) and is costed as one trip total. *Round partial labor hours up* applies to that total, not to each stop.
+* The estimate is **one cost for the whole trip**; it isn't divided between the stops.
+* Miles and drive time are always **trip totals**, because the legs differ. Adding the first extra stop turns per-leg figures into totals.
+* Adding, removing, reordering or re-addressing stops makes looked-up figures stale. Hand-typed totals go stale when the number of stops or the trip type changes; they are never doubled or halved, because the way back isn't the way out reversed. **Keep these figures** turns whatever is in the boxes into plain manual totals.
+* Saved estimates stay at schema 2: the stops are new properties with defaults, so earlier estimates open unchanged as single-stop trips.
+
 ## Persistence and history
 * IDs are GUIDs, so records can later move to a shared backend without renumbering.
 * Each saved estimate stores a JSON snapshot of the inputs: frozen team and vehicle copies, every rate, the fuel price with its source and date, the round-up setting, the computed result and the copied text. History is rendered from the snapshot, so **settings changes never alter saved estimates**.

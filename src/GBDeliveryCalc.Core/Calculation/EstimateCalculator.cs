@@ -17,7 +17,7 @@ public static class EstimateCalculator
         var validity = RouteValidation.Evaluate(input.Route, input.CurrentRouteKey);
         var miles = input.Route?.TotalMiles ?? 0m;
         var driveMinutes = input.Route?.TotalDriveMinutes ?? 0;
-        var installMinutes = Math.Max(0, input.InstallMinutes);
+        var installMinutes = input.Stops.Sum(s => Math.Max(0, s.InstallMinutes));
         var issues = new List<string>();
         var notes = new List<string>();
         var lines = new List<CostLine>();
@@ -27,6 +27,11 @@ public static class EstimateCalculator
         {
             case RouteValidity.Missing: issues.Add("Trip miles and drive time"); break;
             case RouteValidity.Stale: issues.Add("Route changed: re-run the route lookup or confirm the existing miles and drive time"); break;
+        }
+        if (input.IsMultiStop)
+        {
+            for (var i = 0; i < input.Stops.Count; i++)
+                if (string.IsNullOrWhiteSpace(input.Stops[i].Address)) issues.Add($"Address for stop {i + 1}");
         }
         if (input.Route is { } r)
         {
@@ -76,7 +81,7 @@ public static class EstimateCalculator
             {
                 Kind = CostLineKind.InstallationLabor,
                 Label = "Installation labor cost",
-                Detail = $"{HoursText(installMinutes, installHours, roundUp)} @ {rateText}/hr",
+                Detail = $"{HoursText(installMinutes, installHours, roundUp)}{StopTimes(input)} @ {rateText}/hr",
                 Amount = installCost,
             });
         }
@@ -169,6 +174,11 @@ public static class EstimateCalculator
         var h = Money.Hours(Math.Max(0, minutes));
         return roundUp ? Math.Ceiling(h) : h;
     }
+
+    /// <summary>Installation time at each stop, e.g. " (stop 1: 3 h 00 min, stop 2: 1 h 30 min)". Empty for a single stop.</summary>
+    private static string StopTimes(EstimateInput input) => input.IsMultiStop
+        ? " (" + string.Join(", ", input.Stops.Select((s, i) => $"stop {i + 1}: {Fmt.Duration(Math.Max(0, s.InstallMinutes))}")) + ")"
+        : "";
 
     private static string HoursText(int minutes, decimal costed, bool roundUp) =>
         roundUp && costed != Money.Hours(minutes)

@@ -28,6 +28,7 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
     private IntegrationSet _integrations;
     private FuelPriceService _fuelService;
     private TripType _manualTotalTripType = TripType.RoundTrip;
+    private int _manualStopCount = 1; // number of stops the hand-typed figures were entered for
     private readonly Dictionary<(FuelType, string), FuelPriceLookup> _fuel = [];
     private DateOnly? _fuelDate;
     private FuelPrice? _pinnedFuel; // fetched price saved with an estimate being edited
@@ -40,7 +41,11 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
 
     /// <summary>What a route lookup put into the manual boxes, so later edits can be detected.</summary>
     private sealed record CopiedRoute(string Provider, RouteKey Key, RouteLeg Outbound, RouteLeg? Return, TripType TripType,
-        string Miles = "", string Hours = "", string Minutes = "");
+        string Miles = "", string Hours = "", string Minutes = "")
+    {
+        /// <summary>Leg to each stop on a multi-stop trip (Outbound is their sum); empty for a single stop.</summary>
+        public IReadOnlyList<RouteLeg> StopLegs { get; init; } = [];
+    }
 
     /// <summary>Raised after an estimate is saved or updated, so History can refresh.</summary>
     public event EventHandler<EstimateSnapshot>? EstimateSaved;
@@ -58,6 +63,7 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
             if (e.NewItems != null) foreach (DirectCostRow r in e.NewItems) r.PropertyChanged += (_, _) => Recalculate();
             Recalculate();
         };
+        ExtraStops.CollectionChanged += (_, _) => StopsChanged();
         // Only when there is a UI thread to come back to (the desktop app); tests call CheckFuelPricesAsync directly.
         if (_ui is not null)
             _fuelTimer = services.Clock.CreateTimer(_ => _ui.Post(async _ => await CheckFuelPricesAsync().ConfigureAwait(true), null),
@@ -71,6 +77,9 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
     public ObservableCollection<VehicleProfile> Vehicles { get; } = [];
     public ObservableCollection<PlaceCandidate> Candidates { get; } = [];
     public ObservableCollection<DirectCostRow> OtherCosts { get; } = [];
+
+    /// <summary>Stops after the job address, in driving order.</summary>
+    public ObservableCollection<StopRow> ExtraStops { get; } = [];
 
     // ---------------- inputs ----------------
     [ObservableProperty] public partial TeamProfile? SelectedTeam { get; set; }
@@ -99,6 +108,7 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string TotalCostText { get; private set; } = "Incomplete";
     [ObservableProperty] public partial string EstimatePreview { get; private set; } = "";
     [ObservableProperty] public partial string TripSummary { get; private set; } = "";
+    [ObservableProperty] public partial string RouteLegsText { get; private set; } = "";
     [ObservableProperty] public partial string RouteSourceText { get; private set; } = "";
     [ObservableProperty] public partial bool RouteIsStale { get; private set; }
     [ObservableProperty] public partial string TeamRatesText { get; private set; } = "";
@@ -114,6 +124,13 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
 
     public string ManualMilesLabel => ManualIsTripTotal ? "Total trip miles" : (IsRoundTrip ? "Miles per leg (each way)" : "Miles (one way)");
     public string ManualDriveLabel => ManualIsTripTotal ? "Total drive time" : (IsRoundTrip ? "Drive time per leg (each way)" : "Drive time (one way)");
+    public bool IsMultiStop => ExtraStops.Count > 0;
+    public bool IsSingleStop => !IsMultiStop;
+    public int StopCount => 1 + ExtraStops.Count;
+    public bool CanAddStop => StopCount < EstimateInput.MaxStops;
+    public bool ShowLookUpTrip => IsMultiStop && CanLookUpRoute;
+    public string JobAddressLabel => IsMultiStop ? "Stop 1 address" : "Job address";
+    public string InstallLabel => IsMultiStop ? "Installation time, stop 1" : "Installation time";
     public ProviderInfo PlacesInfo => _integrations.Places.Info;
     public ProviderInfo RoutingInfo => _integrations.Routing.Info;
     public ProviderInfo FuelInfo => _integrations.Fuel.Info;
@@ -155,7 +172,7 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
             SelectedVehicle = keepVehicle is null ? null : Vehicles.FirstOrDefault(v => v.Id == keepVehicle.Id) ?? KeepListed(Vehicles, keepVehicle, IsEditing);
             if (string.IsNullOrWhiteSpace(OriginAddress)) OriginAddress = _company.OriginAddress;
             foreach (var n in new[] { nameof(PlacesInfo), nameof(RoutingInfo), nameof(FuelInfo), nameof(CanLookUpAddress), nameof(CanLookUpRoute),
-                         nameof(IntegrationBanner), nameof(ShowPoweredByGoogle), nameof(ShowRerunRouteLookup) })
+                         nameof(IntegrationBanner), nameof(ShowPoweredByGoogle), nameof(ShowRerunRouteLookup), nameof(ShowLookUpTrip) })
                 OnPropertyChanged(n);
         }
         finally { _suspendRecalc = false; }
@@ -183,6 +200,8 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
             ManualFuelPriceText = PaidHoursOverrideText = Notes = LookupMessage = StatusMessage = "";
             Candidates.Clear();
             OtherCosts.Clear();
+            ExtraStops.Clear();
+            _manualStopCount = 1;
             _copied = null;
             _pinnedFuel = null;
             _savedInput = null;
@@ -241,15 +260,19 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
             DestinationQuery = i.DestinationQuery;
             DestinationAddress = i.DestinationAddress;
             IsRoundTrip = i.TripType == TripType.RoundTrip;
+            foreach (var stop in i.AdditionalStops) ExtraStops.Add(NewStopRow(stop.Address, stop.InstallMinutes));
+            ManualIsTripTotal = IsMultiStop;
             if (i.Route is { } r)
             {
+                _manualStopCount = r.StopCount;
                 ManualIsTripTotal = r.ManualBasis == ManualEntryBasis.TripTotal;
                 _manualTotalTripType = r.TripType;
                 var (miles, minutes) = ManualIsTripTotal ? (r.TotalMiles, r.TotalDriveMinutes) : (r.Outbound?.Miles ?? r.TotalMiles, r.Outbound?.DriveMinutes ?? r.TotalDriveMinutes);
                 ManualMilesText = Parse.Text(miles);
                 (ManualDriveHoursText, ManualDriveMinutesText) = Parse.Split(minutes);
                 if (r.CopiedFromLookupProvider is { } p && r.Key is { } key)
-                    _copied = new CopiedRoute(p, key, r.Outbound ?? new RouteLeg(miles, minutes), r.Return, r.TripType, ManualMilesText, ManualDriveHoursText, ManualDriveMinutesText);
+                    _copied = new CopiedRoute(p, key, r.Outbound ?? new RouteLeg(miles, minutes), r.Return, r.TripType, ManualMilesText, ManualDriveHoursText, ManualDriveMinutesText)
+                    { StopLegs = r.StopLegs };
             }
             (InstallHoursText, InstallMinutesText) = Parse.Split(i.InstallMinutes);
             PaidHoursOverrideText = Parse.Text(i.PaidHoursOverride);
@@ -297,6 +320,8 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
         nameof(VehicleOverridden), nameof(FuelStatusText), nameof(FuelIsStaleOrMissing), nameof(StatusMessage), nameof(LaborHoursText),
         nameof(LookupMessage), nameof(IsBusy), nameof(SelectedCandidate), nameof(ManualMilesLabel), nameof(ManualDriveLabel),
         nameof(EditingText), nameof(IsEditing), nameof(EditingId), nameof(SaveButtonText), nameof(ShowRerunRouteLookup),
+        nameof(RouteLegsText), nameof(IsMultiStop), nameof(IsSingleStop), nameof(StopCount), nameof(CanAddStop), nameof(ShowLookUpTrip),
+        nameof(JobAddressLabel), nameof(InstallLabel),
     ];
 
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
@@ -330,6 +355,8 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
             // switching to a round trip looks the route up again (or doubles the outbound leg if that isn't possible).
             if (TripType == TripType.RoundTrip && c.Return is null && CanLookUpRoute)
                 _ = RunRouteLookupCommand.ExecuteAsync(null);
+            else if (TripType == TripType.RoundTrip && c.Return is null && (IsMultiStop || c.StopLegs.Count > 0))
+                Recalculate(); // the way back isn't the way out reversed, so the figures go stale instead of being doubled
             else
                 FillFromLookup(c with { TripType = TripType, Key = c.Key with { TripType = TripType } });
         }
@@ -339,7 +366,8 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
     /// <summary>Hand-typed trip totals are doubled or halved when the trip type changes, and labelled.</summary>
     private void ConvertTripTotals()
     {
-        if (_manualTotalTripType == TripType) return;
+        // With several stops the way back can't be derived from the total: the figures go stale instead.
+        if (_manualTotalTripType == TripType || IsMultiStop) return;
         decimal? miles;
         int minutes;
         try
@@ -384,8 +412,125 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
     {
         if (_suspendRecalc || _filling) return;
         if (ManualIsTripTotal) _manualTotalTripType = TripType;
+        _manualStopCount = StopCount;
         // Staff typed over the looked-up figures: they are now plain manual entries.
         if (_copied is { } c && (c.Miles != ManualMilesText || c.Hours != ManualDriveHoursText || c.Minutes != ManualDriveMinutesText)) _copied = null;
+    }
+
+    // ---------------- stops ----------------
+    private StopRow NewStopRow(string address, int installMinutes)
+    {
+        var (h, m) = Parse.Split(installMinutes);
+        var row = new StopRow { Address = address, InstallHoursText = h, InstallMinutesText = m };
+        row.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(StopRow.Address) or nameof(StopRow.InstallHoursText) or nameof(StopRow.InstallMinutesText)) Recalculate();
+        };
+        return row;
+    }
+
+    /// <summary>Adds a stop at the end of the trip, with the company's usual installation time.</summary>
+    [RelayCommand]
+    private void AddStop()
+    {
+        if (CanAddStop) ExtraStops.Add(NewStopRow("", _company.DefaultInstallMinutes));
+    }
+
+    [RelayCommand]
+    private void RemoveStop(StopRow? row)
+    {
+        if (row is not null) ExtraStops.Remove(row);
+    }
+
+    /// <summary>Moves a stop one place earlier. Stop 2 swaps with the job address (stop 1).</summary>
+    [RelayCommand]
+    private void MoveStopUp(StopRow? row)
+    {
+        var i = row is null ? -1 : ExtraStops.IndexOf(row);
+        if (i < 0) return;
+        if (i > 0) { ExtraStops.Move(i, i - 1); return; }
+
+        _suspendRecalc = true;
+        try
+        {
+            var (address, hours, minutes) = (EffectiveDestination, InstallHoursText, InstallMinutesText);
+            DestinationQuery = DestinationAddress = row!.Address;
+            (InstallHoursText, InstallMinutesText) = (row.InstallHoursText, row.InstallMinutesText);
+            (row.Address, row.InstallHoursText, row.InstallMinutesText) = (address, hours, minutes);
+            row.ClearLookup();
+            Candidates.Clear();
+            LookupMessage = "";
+        }
+        finally { _suspendRecalc = false; }
+        Recalculate();
+    }
+
+    [RelayCommand]
+    private void MoveStopDown(StopRow? row)
+    {
+        var i = row is null ? -1 : ExtraStops.IndexOf(row);
+        if (i >= 0 && i < ExtraStops.Count - 1) ExtraStops.Move(i, i + 1);
+    }
+
+    [RelayCommand]
+    private async Task SearchStopAsync(StopRow? row)
+    {
+        if (row is null) return;
+        row.ClearLookup();
+        if (string.IsNullOrWhiteSpace(row.Address)) { row.Message = "Type an address or place name first."; return; }
+        try
+        {
+            IsBusy = true;
+            var result = await _integrations.Places.SearchAsync(row.Address).ConfigureAwait(true);
+            row.Candidates.Clear();
+            foreach (var c in result.Candidates) row.Candidates.Add(c);
+            row.ShowPoweredByGoogle = row.Candidates.Count > 0 && result.ProviderName.StartsWith("Google", StringComparison.OrdinalIgnoreCase);
+            row.Message = row.Candidates.Count == 0 ? "No matches. Check the spelling or type the full address." : "Pick the correct full address, then Confirm match.";
+        }
+        catch (ProviderUnavailableException ex) { row.Message = ex.Message; }
+        finally { IsBusy = false; }
+    }
+
+    /// <summary>Copies the chosen address into the stop and looks up the trip once every stop has an address.</summary>
+    [RelayCommand]
+    private async Task ConfirmStopAsync(StopRow? row)
+    {
+        if (row is null) return;
+        if (row.SelectedCandidate is not { } match) { row.Message = "Select a match first."; return; }
+        row.Address = match.FormattedAddress;
+        row.ClearLookup();
+        if (CanLookUpRoute && StopAddresses.All(a => !string.IsNullOrWhiteSpace(a))) await RunRouteLookupAsync().ConfigureAwait(true);
+    }
+
+    private void StopsChanged()
+    {
+        for (var i = 0; i < ExtraStops.Count; i++) ExtraStops[i].Number = i + 2;
+        foreach (var n in new[] { nameof(IsMultiStop), nameof(IsSingleStop), nameof(StopCount), nameof(CanAddStop), nameof(ShowLookUpTrip),
+                     nameof(JobAddressLabel), nameof(InstallLabel) })
+            OnPropertyChanged(n);
+        if (_suspendRecalc) return;
+        if (IsMultiStop && !ManualIsTripTotal) SwitchToTripTotals();
+        Recalculate();
+    }
+
+    /// <summary>Legs differ on a multi-stop trip, so its miles and drive time are always trip totals.</summary>
+    private void SwitchToTripTotals()
+    {
+        if (_copied is null && IsRoundTrip)
+        {
+            try
+            {
+                var miles = Parse.OptionalDecimal(ManualMilesText, "Miles");
+                var hasTime = !string.IsNullOrWhiteSpace(ManualDriveHoursText) || !string.IsNullOrWhiteSpace(ManualDriveMinutesText);
+                var minutes = Parse.Minutes(ManualDriveHoursText, ManualDriveMinutesText, "Drive time");
+                _filling = true;
+                if (miles is { } m) ManualMilesText = Parse.Text(m * 2m);
+                if (hasTime) (ManualDriveHoursText, ManualDriveMinutesText) = Parse.Split(minutes * 2);
+            }
+            catch (FormatException) { } // the input error is shown by Recalculate
+            finally { _filling = false; }
+        }
+        ManualIsTripTotal = true; // looked-up legs are re-entered as totals
     }
 
     // ---------------- address and route ----------------
@@ -437,24 +582,45 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
     private async Task RunRouteLookupAsync()
     {
         var destination = EffectiveDestination;
-        if (string.IsNullOrWhiteSpace(OriginAddress) || string.IsNullOrWhiteSpace(destination))
+        var stops = StopAddresses;
+        if (string.IsNullOrWhiteSpace(OriginAddress) || stops.Any(string.IsNullOrWhiteSpace))
         {
-            LookupMessage = "Enter both a starting address and a job address to look up the route.";
+            LookupMessage = IsMultiStop
+                ? "Enter a starting address and an address for every stop to look up the route."
+                : "Enter both a starting address and a job address to look up the route.";
             return;
         }
         try
         {
             IsBusy = true;
-            var r = await _integrations.Routing.GetRouteAsync(OriginAddress, destination, TripType).ConfigureAwait(true);
+            if (stops.Count > 1)
+            {
+                await LookUpStopsAsync(stops).ConfigureAwait(true);
+                return;
+            }
+            var (key, trip) = (CurrentKey, TripType); // before the call, so changes made while it runs mark the figures stale
+            var r = await _integrations.Routing.GetRouteAsync(OriginAddress, destination, trip).ConfigureAwait(true);
             var provider = string.IsNullOrWhiteSpace(r.ProviderName) ? _integrations.Routing.Info.Name : r.ProviderName;
-            FillFromLookup(new CopiedRoute(provider, CurrentKey, r.Outbound, r.Return, TripType));
-            LookupMessage = (TripType == TripType.RoundTrip && r.Return is null
+            FillFromLookup(new CopiedRoute(provider, key, r.Outbound, r.Return, trip));
+            LookupMessage = (trip == TripType.RoundTrip && r.Return is null
                 ? "Route found, but the return leg couldn't be looked up, so the outbound leg was doubled. "
                 : "Route found. ") + "Miles and drive time were copied into the boxes below; adjust them if needed.";
         }
         catch (ProviderUnavailableException ex) { LookupMessage = ex.Message + " Enter miles and drive time manually."; }
         finally { IsBusy = false; }
         Recalculate();
+    }
+
+    private async Task LookUpStopsAsync(List<string> stops)
+    {
+        // Taken before the call, so changes made while it runs leave the figures marked stale.
+        var (key, trip) = (CurrentKey, TripType);
+        var r = await _integrations.Routing.GetMultiStopRouteAsync(OriginAddress, stops, trip).ConfigureAwait(true);
+        if (IsSingleStop) return; // the extra stops were removed meanwhile
+        var provider = string.IsNullOrWhiteSpace(r.ProviderName) ? _integrations.Routing.Info.Name : r.ProviderName;
+        var toStops = new RouteLeg(r.StopLegs.Sum(l => l.Miles), r.StopLegs.Sum(l => l.DriveMinutes));
+        FillFromLookup(new CopiedRoute(provider, key, toStops, r.Return, trip) { StopLegs = r.StopLegs });
+        LookupMessage = $"Route found for {stops.Count} stops in the order listed. Total miles and drive time were copied into the boxes below; adjust them if needed.";
     }
 
     private void FillFromLookup(CopiedRoute c)
@@ -494,6 +660,9 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ConfirmRouteFigures()
     {
+        _manualStopCount = StopCount;
+        // The looked-up legs no longer describe a changed multi-stop trip, so what's kept is a plain manual total.
+        if (IsMultiStop || _copied is { StopLegs.Count: > 0 }) _copied = null;
         if (_copied is not null) _copied = _copied with { Key = CurrentKey, TripType = TripType };
         if (ManualIsTripTotal) _manualTotalTripType = TripType;
         Recalculate();
@@ -611,7 +780,8 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
 
     // ---------------- calculation ----------------
     private string EffectiveDestination => string.IsNullOrWhiteSpace(DestinationAddress) ? DestinationQuery : DestinationAddress;
-    private RouteKey CurrentKey => new(OriginAddress, EffectiveDestination, TripType);
+    private List<string> StopAddresses => [EffectiveDestination, .. ExtraStops.Select(s => s.Address)];
+    private RouteKey CurrentKey => new(OriginAddress, EffectiveDestination, TripType, ExtraStops.Select(s => s.Address));
 
     private static string Age(TimeSpan? age) => age is not { } a ? "unknown"
         : a.TotalDays >= 1 ? $"{(int)a.TotalDays} day(s)"
@@ -635,11 +805,19 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
                 route = ManualIsTripTotal
                     ? RouteFigures.ManualTripTotal(_copied is null ? _manualTotalTripType : trip, m, minutes, key)
                     : RouteFigures.ManualPerLeg(_copied is null ? TripType : trip, m, minutes, key);
+                route = route with { StopCount = _copied is null ? _manualStopCount : key.StopCount };
                 if (_copied is { } c)
                     route = route with
                     {
                         CopiedFromLookupProvider = c.Provider,
-                        ReturnEstimatedByDoubling = c.TripType == TripType.RoundTrip && c.Return is null,
+                        ReturnEstimatedByDoubling = c.TripType == TripType.RoundTrip && c.Return is null && c.StopLegs.Count == 0,
+                    };
+                if (_copied is { StopLegs.Count: > 0 } multi)
+                    route = route with
+                    {
+                        StopLegs = multi.StopLegs,
+                        Outbound = multi.Outbound,
+                        Return = multi.TripType == TripType.RoundTrip ? multi.Return : null,
                     };
             }
         }
@@ -648,6 +826,15 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
         var installMinutes = 0;
         try { installMinutes = Parse.Minutes(InstallHoursText, InstallMinutesText, "Installation"); }
         catch (FormatException ex) { inputErrors.Add(ex.Message); }
+
+        var extraStops = new List<JobStop>();
+        foreach (var row in ExtraStops)
+        {
+            var minutes = 0;
+            try { minutes = Parse.Minutes(row.InstallHoursText, row.InstallMinutesText, $"Stop {row.Number} installation"); }
+            catch (FormatException ex) { inputErrors.Add(ex.Message); }
+            extraStops.Add(row.ToModel(minutes));
+        }
 
         decimal? paidOverride = null;
         try { paidOverride = Parse.OptionalDecimal(PaidHoursOverrideText, "Paid hours override"); }
@@ -684,6 +871,7 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
             TripType = TripType,
             Route = route,
             InstallMinutes = installMinutes,
+            AdditionalStops = extraStops,
             RoundLaborHoursUp = _company.RoundLaborHoursUp,
             Fuel = fuel,
             PaidHoursOverride = paidOverride,
@@ -710,10 +898,11 @@ public sealed partial class NewEstimateViewModel : ObservableObject, IDisposable
               (result.LaborHoursRoundedUp ? ", each rounded up to whole hours (company setting)" : "");
 
         TripSummary = route is null ? "No miles or drive time yet."
-            : $"{TripType.Label()}: {Fmt.Miles(result.TotalMiles)} total, {Fmt.Duration(result.TotalDriveMinutes)} total driving";
+            : $"{input.TripLabel}: {Fmt.Miles(result.TotalMiles)} total, {Fmt.Duration(result.TotalDriveMinutes)} total driving";
         RouteIsStale = result.RouteValidity == RouteValidity.Stale;
         OnPropertyChanged(nameof(ShowRerunRouteLookup));
-        RouteSourceText = route is null ? "" : route.ProvenanceLabel + (RouteIsStale ? " — route details changed since the lookup." : "");
+        RouteLegsText = route is null || RouteIsStale ? "" : string.Join(Environment.NewLine, route.DescribeLegs());
+        RouteSourceText = route is null ? "" : route.ProvenanceLabel + (RouteIsStale ? " — route details changed since these figures were entered." : "");
 
         TeamRatesText = SelectedTeam is { } team
             ? $"{team.Description}  ·  Loaded labor cost {(team.LoadedLaborCostPerHour is { } lc ? Fmt.Money(lc) + "/hr" : "not set")}"

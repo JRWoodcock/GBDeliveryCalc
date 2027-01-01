@@ -2,7 +2,13 @@
 
 Last run: 2026-11-19, on the Windows 11 Pro estimating PC with .NET SDK 10.0.403.
 
-## What actually ran
+## Multi-stop trips (2026-12-31, on Linux with .NET SDK 10.0.116)
+
+* `dotnet build` of the solution (warnings as errors), including the WPF project: 0 warnings, 0 errors.
+* `dotnet test`: **207 passed**, 0 failed (the earlier 189 plus 18 in `MultiStopTests`): per-stop installation costs, round-up, stop order and staleness, the Google request and its failure cases (stubbed), one way and round trip, manual totals, the 10-stop limit, and save, search and edit from History.
+* **Not verified:** the new controls on screen in Windows, and a live multi-stop lookup with a real Google key.
+
+## What actually ran (1.0.0)
 
 | Check | Result |
 |---|---|

@@ -23,9 +23,15 @@ public static class CostEstimateFormatter
         if (!string.IsNullOrWhiteSpace(estimateNumber)) sb.AppendLine(Fmt.Culture, $"Estimate #: {estimateNumber}");
         if (date is { } d) sb.AppendLine(Fmt.Culture, $"Date: {d.ToString("MMMM d, yyyy", Fmt.Culture)}");
         if (!string.IsNullOrWhiteSpace(customerName)) sb.AppendLine(Fmt.Culture, $"Customer: {customerName.Trim()}");
-        var dest = string.IsNullOrWhiteSpace(input.DestinationAddress) ? input.DestinationQuery : input.DestinationAddress;
-        if (!string.IsNullOrWhiteSpace(dest)) sb.AppendLine(Fmt.Culture, $"Job site: {dest.Trim()}");
-        sb.AppendLine(Fmt.Culture, $"Trip: {input.TripType.Label()}, {Fmt.Miles(result.TotalMiles)}, {Fmt.Duration(result.TotalDriveMinutes)} driving");
+        var dest = input.FirstStopAddress;
+        if (input.IsMultiStop)
+        {
+            sb.AppendLine("Stops:");
+            for (var i = 0; i < input.Stops.Count; i++)
+                sb.AppendLine(Fmt.Culture, $"  {i + 1}. {input.Stops[i].Address.Trim()} (installation {Fmt.Duration(input.Stops[i].InstallMinutes)})");
+        }
+        else if (!string.IsNullOrWhiteSpace(dest)) sb.AppendLine(Fmt.Culture, $"Job site: {dest.Trim()}");
+        sb.AppendLine(Fmt.Culture, $"Trip: {input.TripLabel}, {Fmt.Miles(result.TotalMiles)}, {Fmt.Duration(result.TotalDriveMinutes)} driving");
         if (input.Team is { } t) sb.AppendLine(Fmt.Culture, $"Team: {t.Name}");
         if (input.Vehicle is { } v) sb.AppendLine(Fmt.Culture, $"Vehicle: {v.Name}");
         sb.AppendLine();

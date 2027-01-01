@@ -192,7 +192,7 @@ public sealed class SqliteEstimateStore(SqliteDatabase database) : IEstimateStor
     private static void Fill(EstimateEntity row, EstimateSnapshot s)
     {
         row.CustomerName = s.CustomerName;
-        row.Destination = string.IsNullOrWhiteSpace(s.Input.DestinationAddress) ? s.Input.DestinationQuery : s.Input.DestinationAddress;
+        row.Destination = string.Join(" → ", s.Input.Stops.Select(x => x.Address)); // every stop, so History search finds them all
         row.TeamName = s.Input.Team?.Name ?? "";
         row.TotalCost = s.Result.TotalDirectCost;
         row.UpdatedAt = s.UpdatedAt;
